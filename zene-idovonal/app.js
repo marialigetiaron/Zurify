@@ -7,6 +7,7 @@
   const EDGE_MS = 10000;   // a szám elejéből és végéből ennyit kerülünk
   const STALE_MS = 15 * 60000; // ennél régebbi, félbemaradt lejátszást már nem állítunk le
   const WAKE_TEST_S = 90;
+  const AFTER_MS = 60000;  // „szóljon tovább” módban ennyi maradjon a részlet után
 
   const $ = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -286,7 +287,9 @@
     const inner = ms - 2 * EDGE_MS;
     if (inner < 10000) return { pos: 0, len: Math.min(CLIP_MS, ms) };      // nagyon rövid szám: az elejétől
     if (inner <= CLIP_MS) return { pos: EDGE_MS, len: inner };             // rövid szám: a közepe, 30 mp-nél rövidebben
-    const max = ms - EDGE_MS - CLIP_MS;
+    let max = ms - EDGE_MS - CLIP_MS;
+    // Ha a zene tovább szól, maradjon a részlet után is legalább egy perc a számból, ha elég hosszú.
+    if (keepPlaying() && ms - CLIP_MS - AFTER_MS >= EDGE_MS + 15000) max = ms - CLIP_MS - AFTER_MS;
     const random = () => EDGE_MS + Math.floor(Math.random() * (max - EDGE_MS + 1));
     let pos = random();
     if (previousPos !== undefined) {
@@ -304,6 +307,9 @@
   let stopFailed = false;
   let view = 'setup';
   const saveRound = () => store.set('round', round);
+  const keepPlaying = () => store.get('keepPlaying', false) === true;
+  // after: letelt a részlet, de a zene a beállítás miatt tovább szól
+  const sounding = () => !!(round && (round.playing || round.after));
 
   const playedIds = () => (playlist ? store.get('played.' + playlist.id, []) : []);
   function remainingTracks() {
@@ -443,7 +449,7 @@
       stopFailed = true;
       showMessage('Nem sikerült leállítani a zenét. Nyomd meg újra a Stopot, vagy állítsd le a Spotify appban. ' + e.message);
     } finally {
-      round.playing = false;
+      round.playing = round.after = false;
       saveRound();
       busy = '';
       keepAwake(false);
@@ -472,7 +478,15 @@
   // Az időzítés a kezdés időpontjából számol, így háttérből visszatérve is pontos.
   function tick() {
     if (!round || !round.playing) return;
-    if (!busy && Date.now() - round.startedAt >= round.len) { stopClip(true); return; }
+    if (!busy && Date.now() - round.startedAt >= round.len) {
+      if (!keepPlaying()) { stopClip(true); return; }
+      round.playing = false;
+      round.after = true;
+      saveRound();
+      keepAwake(false);
+      render();
+      return;
+    }
     renderTimer();
   }
   setInterval(tick, 200);
@@ -522,7 +536,7 @@
   let wakeTest = null;
   async function startWakeTest() {
     if (wakeTest) { stopWakeTimer(); keepAwake(false); $('wakeTestOut').textContent = 'Teszt megszakítva.'; return; }
-    if (round && round.playing) await stopClip(false);
+    if (sounding()) await stopClip(false);
     await keepAwake(true);
     if (wakeFailed) {
       keepAwake(false);
@@ -656,7 +670,7 @@
     $('againBtn').disabled = $('otherBtn').disabled = !!busy || !round;
     $('revealBtn').disabled = busy === 'start' || !round || round.revealed;
     $('revealBtn').hidden = reveal;
-    $('stopBtn').disabled = !!busy || !(playing || stopFailed);
+    $('stopBtn').disabled = !!busy || !(sounding() || stopFailed);
     $('newBtn').disabled = !!busy;
     if (playlist) $('progress').textContent = `Elhangzott: ${playlist.tracks.length - remainingTracks().length} / ${playlist.tracks.length}`;
     if (device) $('deviceBtn').textContent = 'Itt szól: ' + device.name;
@@ -728,7 +742,7 @@
   on('devicesBtn', () => refreshDevices());
   on('loginBtn', async () => { hideMessage(); await login(); });
   on('logoutBtn', async () => {
-    if (round && round.playing) await stopClip(false);
+    if (sounding()) await stopClip(false);
     store.del('token', 'pkce', 'playlist', 'round', 'device', 'playlistLink');
     playlist = round = device = null;
     stopFailed = false;
@@ -749,7 +763,7 @@
     try {
       const tracks = await loadPlaylist(id, (n, total) => { $('playlistInfo').textContent = `Betöltés… ${n} / ${total}`; });
       if (playlist && playlist.id !== id) {
-        if (round && round.playing) await stopClip(false);
+        if (sounding()) await stopClip(false);
         round = null;
         store.del('round');
       }
@@ -770,7 +784,7 @@
   on('revealBtn', () => { round.revealed = true; $('editBox').hidden = true; saveRound(); render(); });
   on('newBtn', async () => {
     if (!window.confirm('Új játékot kezdesz? Minden szám újra sorra kerülhet. Az évszámjavítások megmaradnak.')) return;
-    if (round && round.playing) await stopClip(false);
+    if (sounding()) await stopClip(false);
     store.del('played.' + playlist.id, 'round');
     round = null;
     hideMessage(); render();
@@ -794,15 +808,17 @@
   });
   on('yearReset', () => saveYear(''));
   on('wakeTestBtn', startWakeTest);
+  $('keepPlaying').addEventListener('change', (e) => store.set('keepPlaying', e.target.checked));
 
   // ---------- Indulás ----------
   (async () => {
     $('redirectUri').textContent = redirectUri();
     $('clientId').value = store.get('clientId', '');
     $('playlist').value = store.get('playlistLink', '');
+    $('keepPlaying').checked = keepPlaying();
     playlistInfo();
     // Újratöltéskor a még futó részletet folytatjuk vagy leállítjuk, a nagyon régit elengedjük.
-    if (round && round.playing && Date.now() - round.startedAt > STALE_MS) { round.playing = false; saveRound(); }
+    if (sounding() && Date.now() - round.startedAt > STALE_MS) { round.playing = round.after = false; saveRound(); }
     if (round && round.playing) keepAwake(true);
     render();
     try { await handleCallback(); } catch (e) { showError(e); }

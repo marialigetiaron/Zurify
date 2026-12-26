@@ -75,6 +75,9 @@ input {
   font: inherit;
 }
 
+.switch { display: flex; align-items: center; gap: 12px; min-height: 52px; margin: 10px 0 4px; font-weight: 600; cursor: pointer; }
+.switch input { flex: none; width: 28px; height: 28px; min-height: 0; margin: 0; accent-color: var(--accent); }
+
 .card { background: var(--card); border-radius: 16px; padding: 16px; margin-bottom: 14px; }
 #setup .primary { margin-bottom: 14px; }
 .card .primary { margin-bottom: 0 !important; }
@@ -106,5 +109,6 @@ dd { margin: 0 0 10px; overflow-wrap: anywhere; }
 #yearInput { font-size: 26px; text-align: center; }
 .controls { display: grid; gap: 10px; }
 .controls .hint { text-align: center; margin: 0; }
-#newBtn { justify-self: center; }
 .controls .row button { font-size: 17px; padding: 8px 6px; }
+.controls .row #deviceBtn { flex: 2; min-width: 0; font-size: 15px; overflow-wrap: anywhere; }
+.controls .row #newBtn { font-size: 15px; }
