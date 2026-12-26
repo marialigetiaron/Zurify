@@ -403,6 +403,15 @@
     if (state && state.is_playing) await api('PUT', '/me/player/pause');
   }
 
+  // Az iPhone pár másodperc szünet után elaltatja a Spotifyt, és akkor az eszköz eltűnik.
+  // Ezért telefonon a részletek között néma szám szól (2 × 10 perc, utána magától leáll).
+  const SILENCE = ['spotify:track:05uF1aas25zdpyWsOltkJf', 'spotify:track:3mkOlbSv5RYadx0JsjTrKq'];
+  async function keepSpotifyAwake() {
+    if (!isPhone()) return;
+    try { await api('PUT', '/me/player/play?device_id=' + encodeURIComponent(device.id), { uris: SILENCE, position_ms: 0 }); }
+    catch { /* a zene ettől még áll, legfeljebb a Spotify alszik el */ }
+  }
+
   async function startClip(track, clip, isNew) {
     if (busy) return;
     busy = 'start';
@@ -430,7 +439,7 @@
     }
   }
 
-  async function stopClip(auto) {
+  async function stopClip(auto, final) {
     if (busy || !round) return;
     busy = 'stop';
     const late = auto && Date.now() - round.startedAt - round.len > 3000;
@@ -438,6 +447,7 @@
     try {
       await sendPause();
       stopFailed = false;
+      if (!final) await keepSpotifyAwake();
       if (late) showMessage('Amíg nem ez az oldal volt előtérben, letelt az idő. A zenét most leállítottam.', true);
     } catch (e) {
       stopFailed = true;
@@ -728,7 +738,8 @@
   on('devicesBtn', () => refreshDevices());
   on('loginBtn', async () => { hideMessage(); await login(); });
   on('logoutBtn', async () => {
-    if (round && round.playing) await stopClip(false);
+    if (round && round.playing) await stopClip(false, true);
+    else if (round && isPhone()) await sendPause().catch(() => {}); // a néma szám se szóljon tovább
     store.del('token', 'pkce', 'playlist', 'round', 'device', 'playlistLink');
     playlist = round = device = null;
     stopFailed = false;
