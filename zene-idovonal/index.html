@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src https://api.spotify.com https://accounts.spotify.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#15131f">
+<meta name="color-scheme" content="dark">
+<title>Zenei idővonal</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css?v=2">
+</head>
+<body>
+<header>
+  <h1>Zenei idővonal</h1>
+  <button id="navBtn" class="small" type="button" hidden>Beállítás</button>
+</header>
+
+<main>
+  <div id="msg" class="msg" role="alert" hidden>
+    <p id="msgText"></p>
+    <div id="msgDevice" class="row" hidden>
+      <a class="btn" href="spotify:">Spotify megnyitása</a>
+      <button id="msgRefresh" type="button">Frissítés</button>
+    </div>
+    <button id="msgClose" class="small" type="button">Rendben</button>
+  </div>
+
+  <div id="wakeWarn" class="msg warn" hidden>
+    <p><strong>A kijelző elaludhat játék közben.</strong> Kapcsold ki az automatikus zárolást: Beállítások → Kijelző és fényerő → Automatikus zárolás → Soha. Játék után állítsd vissza.</p>
+    <button id="wakeClose" class="small" type="button">Rendben</button>
+  </div>
+
+  <section id="setup" hidden>
+    <div class="card">
+      <h2>1. Belépés</h2>
+      <div id="loginBox">
+        <div id="clientBox">
+          <label for="clientId">Spotify Client ID</label>
+          <input id="clientId" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="32 karakteres azonosító">
+          <p class="hint">A Spotify fejlesztői felületén ezt a Redirect URI-t add meg, pontosan így:</p>
+          <p><code id="redirectUri"></code></p>
+          <button id="copyUri" class="small" type="button">Cím másolása</button>
+        </div>
+        <button id="loginBtn" class="primary" type="button">Belépés Spotifyjal</button>
+      </div>
+      <div id="loggedBox" hidden>
+        <p>Be vagy lépve.</p>
+        <button id="logoutBtn" class="small" type="button">Kijelentkezés</button>
+        <p class="hint">A kijelentkezés törli erről a készülékről a belépést és a letöltött listát. Az évszámjavításaid megmaradnak. A hozzáférést véglegesen a <a href="https://www.spotify.com/account/apps/" target="_blank" rel="noopener">Spotify-fiókodban</a> vonhatod vissza.</p>
+      </div>
+    </div>
+
+    <div id="playlistCard" class="card">
+      <h2>2. Playlist</h2>
+      <label for="playlist">Playlist linkje</label>
+      <input id="playlist" type="text" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://open.spotify.com/playlist/…">
+      <button id="loadBtn" type="button">Betöltés</button>
+      <p id="playlistInfo" class="hint" aria-live="polite"></p>
+    </div>
+
+    <div id="deviceCard" class="card">
+      <h2>3. Lejátszó eszköz</h2>
+      <div id="devices" class="devices"></div>
+      <p id="deviceInfo" class="hint" aria-live="polite"></p>
+      <div class="row">
+        <a class="btn" href="spotify:">Spotify megnyitása</a>
+        <button id="devicesBtn" type="button">Frissítés</button>
+      </div>
+    </div>
+
+    <button id="startBtn" class="primary" type="button">Játék</button>
+
+    <details class="card">
+      <summary>iPhone-teszt</summary>
+      <dl id="diag"></dl>
+      <p class="hint">Kijelzőteszt: állítsd az iPhone-on az automatikus zárolást 30 másodpercre, indítsd el a tesztet, és 90 másodpercig ne érj a képernyőhöz.</p>
+      <button id="wakeTestBtn" type="button">Kijelzőteszt indítása</button>
+      <p id="wakeTestOut" aria-live="polite"></p>
+    </details>
+  </section>
+
+  <section id="game" hidden>
+    <div id="stage">
+      <div id="hiddenView">
+        <p id="counter"></p>
+        <p id="stageText" aria-live="polite"></p>
+        <div class="bar"><div id="barFill"></div></div>
+      </div>
+      <div id="answer" hidden>
+        <p id="year"></p>
+        <p id="artist"></p>
+        <p id="title"></p>
+        <p id="yearHint" class="hint"></p>
+        <div class="row">
+          <button id="editBtn" class="small" type="button">Évszám javítása</button>
+          <a id="spotifyLink" class="btn small" target="_blank" rel="noopener">Megnyitás a Spotifyon</a>
+        </div>
+        <div id="editBox" hidden>
+          <label for="yearInput">Helyes évszám</label>
+          <input id="yearInput" type="text" inputmode="numeric" maxlength="4" autocomplete="off">
+          <div class="row">
+            <button id="yearSave" type="button">Mentés</button>
+            <button id="yearReset" type="button">Eredeti</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="row">
+        <button id="againBtn" type="button">Újra</button>
+        <button id="otherBtn" type="button">Másik részlet</button>
+        <button id="stopBtn" class="stop" type="button">Stop</button>
+      </div>
+      <button id="revealBtn" class="reveal" type="button">Felfedés</button>
+      <button id="nextBtn" class="primary" type="button">Következő szám</button>
+      <p id="progress" class="hint"></p>
+      <button id="newBtn" class="small" type="button">Új játék</button>
+    </div>
+  </section>
+</main>
+<noscript>Az oldalhoz JavaScript kell.</noscript>
+<script src="config.js?v=2"></script>
+<script src="app.js?v=2"></script>
+</body>
+</html>
