@@ -299,7 +299,7 @@
 
   let playlist = store.get('playlist', null); // { id, tracks }
   let round = store.get('round', null);       // { track, pos, len, startedAt, playing, revealed }
-  let device = store.get('device', null);     // { id, name, type }
+  let device = store.get('device', null);     // { id, name, type, chosen } – chosen: a felhasználó koppintással választotta
   let busy = '';                              // '' | 'start' | 'stop'
   let stopFailed = false;
   let view = 'setup';
@@ -315,12 +315,13 @@
     const r = await api('GET', '/me/player/devices');
     return ((r && r.devices) || []).filter((d) => d.id);
   }
-  function chooseDevice(d) {
-    device = { id: d.id, name: d.name, type: d.type };
+  function chooseDevice(d, chosen) {
+    device = { id: d.id, name: d.name, type: d.type, chosen: !!chosen };
     store.set('device', device);
   }
 
   async function sendPlay(track, pos) {
+    if (loadingDevices) await loadingDevices; // visszatéréskor épp most derül ki, melyik eszköz az aktív
     if (!device) throw new AppError(TXT.noDevice, { status: 404, code: 'NO_DEVICE' });
     const go = () => api('PUT', '/me/player/play?device_id=' + encodeURIComponent(device.id), { uris: [track.uri], position_ms: pos });
     try { await go(); }
@@ -330,7 +331,7 @@
         const list = await fetchDevices();
         const same = list.find((d) => d.id === device.id) || list.find((d) => d.name === device.name && d.type === device.type);
         if (!same) throw e;
-        chooseDevice(same);
+        chooseDevice(same, device.chosen);
         await go();
         return;
       }
@@ -338,6 +339,56 @@
       if (e.code === 'NETWORK' || e.status >= 500) sendPause().catch(() => {});
       throw e;
     }
+  }
+
+  // Az iPhone-os Spotify figyelmen kívül hagyhatja az indításkor küldött kezdőpontot, ezért külön is odatekerünk.
+  const SEEK_TOLERANCE_MS = 5000;
+  const isPhone = () => !!device && /^(smartphone|tablet)$/i.test(device.type || '');
+  const sendSeek = (pos) => api('PUT', `/me/player/seek?position_ms=${Math.round(pos)}&device_id=${encodeURIComponent(device.id)}`);
+  const offPosition = (state, r) => Math.abs((state.progress_ms || 0) - (r.pos + Date.now() - r.startedAt)) > SEEK_TOLERANCE_MS;
+
+  // Megvárja, hogy tényleg az új szám szóljon (tekerni csak azután lehet), majd a kezdőpontra ugrik.
+  async function moveToStart(r) {
+    if (!r.pos) return;
+    try {
+      for (let i = 0; i < 8; i++) {
+        await sleep(i ? 400 : 250);
+        const state = await api('GET', '/me/player');
+        const item = state && state.item;
+        if (!item || !state.is_playing) continue;
+        // A Spotify néha a szám egy másik kiadását játssza le, ezért a végén a cím egyezése is elég.
+        const same = item.uri === r.track.uri || (item.linked_from && item.linked_from.uri === r.track.uri) || item.name === r.track.name;
+        if (!same) continue;
+        if (isPhone() || offPosition(state, r)) {
+          await sendSeek(r.pos);
+          r.startedAt = Date.now();
+        }
+        return;
+      }
+    } catch (e) {
+      if (e.code === 'AUTH') throw e; // más hibánál a zene szól, a későbbi ellenőrzés még javíthat rajta
+    }
+  }
+
+  // Lejátszás közben ellenőrzi, hogy jó helyen szól-e a szám, és ha nem, újra odateker.
+  async function checkPosition(r) {
+    if (!r.pos) return;
+    const current = () => round === r && r.playing && !busy && !document.hidden;
+    for (let i = 0; i < 3; i++) {
+      await sleep(1500);
+      if (!current()) return;
+      try {
+        const state = await api('GET', '/me/player');
+        if (!current()) return;
+        if (!state || !state.is_playing || !offPosition(state, r)) return;
+        if (i === 2) break;
+        await sendSeek(r.pos);
+        if (!current()) return;
+        r.startedAt = Date.now();
+        saveRound();
+      } catch { return; }
+    }
+    showMessage('Ez az eszköz nem engedi, hogy a szám közepére ugorjak, ezért az elejétől szól.', true);
   }
 
   async function sendPause() {
@@ -367,6 +418,9 @@
       $('editBox').hidden = true;
       saveRound();
       if (isNew) store.set('played.' + playlist.id, [...playedIds(), track.id]);
+      await moveToStart(round);
+      saveRound();
+      checkPosition(round);
     } catch (e) {
       showError(e);
     } finally {
@@ -430,6 +484,8 @@
     }
     tick();
     if (awakeWanted) keepAwake(true);
+    // Lehet, hogy közben a Spotify appban másik eszközön indult zene.
+    if (loggedIn() && playlist && !busy && !(round && round.playing)) refreshDevices(true);
   }
   document.addEventListener('visibilitychange', onReturn);
   window.addEventListener('pageshow', onReturn);
@@ -603,6 +659,7 @@
     $('stopBtn').disabled = !!busy || !(playing || stopFailed);
     $('newBtn').disabled = !!busy;
     if (playlist) $('progress').textContent = `Elhangzott: ${playlist.tracks.length - remainingTracks().length} / ${playlist.tracks.length}`;
+    if (device) $('deviceBtn').textContent = 'Itt szól: ' + device.name;
     renderTimer();
     renderWakeWarning();
     renderDiag();
@@ -615,33 +672,41 @@
       b.textContent = d.name + (d.is_restricted ? ' (nem vezérelhető)' : '');
       b.disabled = !!d.is_restricted;
       b.setAttribute('aria-pressed', String(!!device && device.id === d.id));
-      b.addEventListener('click', () => { chooseDevice(d); renderDevices(list); render(); });
+      b.addEventListener('click', () => { chooseDevice(d, true); renderDevices(list); render(); });
       return b;
     }));
-    $('deviceInfo').textContent = list.length ? (device ? `Kiválasztva: ${device.name}` : 'Válaszd ki, hol szóljon a zene.') : TXT.noDevice;
+    const missing = device && !list.some((d) => d.id === device.id);
+    $('deviceInfo').textContent = !list.length ? TXT.noDevice
+      : !device ? 'Válaszd ki, hol szóljon a zene.'
+      : missing ? `A kiválasztott eszköz (${device.name}) most nem látszik. Indíts el rajta egy számot a Spotify appban, majd „Frissítés”, vagy válassz másikat.`
+      : `Kiválasztva: ${device.name}`;
   }
 
-  let loadingDevices = false;
-  async function refreshDevices() {
-    if (loadingDevices) return;
-    loadingDevices = true;
+  let loadingDevices = null;
+  function refreshDevices(quiet) {
+    loadingDevices = loadingDevices || findDevices(quiet === true).finally(() => { loadingDevices = null; });
+    return loadingDevices;
+  }
+  async function findDevices(quiet) {
     $('devicesBtn').disabled = $('msgRefresh').disabled = true;
     $('deviceInfo').textContent = 'Eszközök keresése…';
     try {
       const list = await fetchDevices();
       const usable = list.filter((d) => !d.is_restricted);
       const same = device && (usable.find((d) => d.id === device.id) || usable.find((d) => d.name === device.name && d.type === device.type));
-      const pick = same || usable.find((d) => d.is_active) || (usable.length === 1 ? usable[0] : null);
-      if (pick) chooseDevice(pick);
+      const active = usable.find((d) => d.is_active);
+      // A koppintással választott eszköz marad. Különben az számít, amelyiken a Spotify épp aktív.
+      const chosen = !!(device && device.chosen);
+      const pick = chosen ? same : active || same || (!device && usable.length === 1 ? usable[0] : null);
+      if (pick) chooseDevice(pick, chosen);
       renderDevices(list);
       if (usable.length && !$('msgDevice').hidden) hideMessage();
       return usable.length > 0;
     } catch (e) {
       $('deviceInfo').textContent = '';
-      showError(e);
+      if (!quiet || e.code === 'AUTH') showError(e);
       return false;
     } finally {
-      loadingDevices = false;
       $('devicesBtn').disabled = $('msgRefresh').disabled = false;
       render();
     }
@@ -656,10 +721,11 @@
   });
 
   on('navBtn', () => show('setup'));
+  on('deviceBtn', () => { show('setup'); $('deviceCard').scrollIntoView(); });
   on('msgClose', hideMessage);
   on('wakeClose', () => { wakeWarnClosed = true; renderWakeWarning(); });
-  on('msgRefresh', refreshDevices);
-  on('devicesBtn', refreshDevices);
+  on('msgRefresh', () => refreshDevices());
+  on('devicesBtn', () => refreshDevices());
   on('loginBtn', async () => { hideMessage(); await login(); });
   on('logoutBtn', async () => {
     if (round && round.playing) await stopClip(false);
@@ -741,5 +807,6 @@
     render();
     try { await handleCallback(); } catch (e) { showError(e); }
     show(loggedIn() && playlist && device ? 'game' : 'setup');
+    if (view === 'game' && !(round && round.playing)) refreshDevices(true);
   })();
 })();
